@@ -1,14 +1,14 @@
 """
-Smart TV Guardian - Simulasi Software (tanpa hardware)
+Smart TV Guardian - Terhubung ke Hardware
 
-Mendeteksi wajah dari webcam laptop menggunakan MediaPipe Face Detection,
-memperkirakan jarak dari lebar bounding box wajah, menghitung screen time
-(total waktu saat wajah terdeteksi), lalu MENSIMULASIKAN pengiriman perintah
-Serial ke mikrokontroler lewat print().
+Mendeteksi wajah dari video (stream ESP32-CAM atau webcam) menggunakan
+MediaPipe Face Detection, menghitung screen time (total waktu saat wajah
+terdeteksi), lalu mengirim kode status ke Arduino lewat Serial (USB).
 
-Kode status:
-    '1' -> Bahaya: wajah terlalu dekat ATAU batas screen time terlampaui
-    '0' -> Aman
+Kode yang dikirim ke Arduino:
+    '0' -> Tidak ada wajah (aman)
+    '1' -> Wajah terdeteksi (ada yang menonton)
+    '2' -> Batas screen time terlampaui (matikan TV)
 
 Tekan 'q' pada jendela preview untuk keluar.
 """
@@ -17,17 +17,24 @@ import time
 
 import cv2
 import mediapipe as mp
+import serial
 
 # ======================== KONFIGURASI ========================
-CAMERA_INDEX = 0            # 0 = webcam bawaan laptop
+# Sumber video:
+#   - ESP32-CAM : "http://<IP_ESP32>:81/stream"  (contoh firmware CameraWebServer)
+#   - Webcam    : 0
+VIDEO_SOURCE = "http://192.168.1.50:81/stream"
+
+# Port Serial Arduino:
+#   - Windows : "COM3" (cek di Device Manager / Arduino IDE)
+#   - Linux   : "/dev/ttyUSB0" atau "/dev/ttyACM0"
+#   - macOS   : "/dev/cu.usbmodemXXXX"
+SERIAL_PORT = "COM3"
+BAUD_RATE = 115200          # Harus sama dengan Serial.begin(...) di sketch Arduino
+
 CONFIDENCE_THRESHOLD = 0.6  # Ambang confidence wajah (60%)
 MODEL_SELECTION = 0         # 0 = jarak dekat (<2 m), 1 = jarak jauh (<5 m)
-WINDOW_NAME = "Smart TV Guardian - Simulasi"
-
-# Ambang "terlalu dekat": lebar bounding box wajah dibagi lebar frame (0-1).
-# KALIBRASI MANUAL: berdiri di jarak batas yang diinginkan, lihat nilai rasio
-# di layar, lalu isi nilainya di sini.
-TOO_CLOSE_RATIO = 0.25
+WINDOW_NAME = "Smart TV Guardian"
 
 # Batas screen time dalam detik (1800 = 30 menit).
 # Untuk uji coba, ubah ke nilai kecil, misalnya 30.
@@ -44,29 +51,40 @@ def format_waktu(detik: float) -> str:
     return f"{detik // 60:02d}:{detik % 60:02d}"
 
 
-# ================= SIMULASI KOMUNIKASI SERIAL =================
-def kirim_serial(status: str) -> None:
-    """Mock pengiriman Serial. Nanti diganti dengan pyserial."""
+# ===================== KOMUNIKASI SERIAL =====================
+def kirim_serial(arduino: serial.Serial, status: str) -> None:
+    """Kirim kode status ke Arduino (1 karakter) dan cetak log."""
     if status == "BATAS_WAKTU":
-        print("[SIMULASI SERIAL] -> Mengirim kode '1' (Batas Screen Time Terlampaui)")
-    elif status == "TERLALU_DEKAT":
-        print("[SIMULASI SERIAL] -> Mengirim kode '1' (Wajah Terlalu Dekat)")
+        kode, keterangan = "2", "Batas Screen Time Terlampaui"
+    elif status == "WAJAH":
+        kode, keterangan = "1", "Wajah Terdeteksi"
     else:
-        print("[SIMULASI SERIAL] -> Mengirim kode '0' (Aman)")
+        kode, keterangan = "0", "Aman"
+
+    arduino.write(kode.encode())
+    print(f"[SERIAL] -> Mengirim kode '{kode}' ({keterangan})")
 
 
 def main() -> None:
-    cap = cv2.VideoCapture(CAMERA_INDEX)
+    cap = cv2.VideoCapture(VIDEO_SOURCE)
     if not cap.isOpened():
-        print("[ERROR] Kamera tidak dapat dibuka. Periksa CAMERA_INDEX atau izin kamera.")
+        print("[ERROR] Sumber video tidak dapat dibuka. Periksa VIDEO_SOURCE (IP ESP32-CAM / webcam).")
         return
+
+    try:
+        arduino = serial.Serial(SERIAL_PORT, BAUD_RATE, timeout=1)
+    except serial.SerialException as e:
+        print(f"[ERROR] Gagal membuka port serial {SERIAL_PORT}: {e}")
+        cap.release()
+        return
+    time.sleep(2)  # Arduino reset otomatis saat port dibuka; tunggu sampai siap
 
     face_detection = mp.solutions.face_detection.FaceDetection(
         model_selection=MODEL_SELECTION,
         min_detection_confidence=CONFIDENCE_THRESHOLD,
     )
 
-    status_sebelumnya = None  # None agar status awal tercetak satu kali
+    status_sebelumnya = None  # None agar status awal terkirim satu kali
     prev_time = time.perf_counter()
     fps = 0.0
     screen_time = 0.0         # Total detik wajah terdeteksi (tidak pernah reset selama program jalan)
@@ -75,7 +93,7 @@ def main() -> None:
         while True:
             ok, frame = cap.read()
             if not ok:
-                print("[ERROR] Gagal membaca frame dari kamera.")
+                print("[ERROR] Gagal membaca frame dari sumber video.")
                 break
 
             # Selisih waktu antar frame (dipakai untuk FPS dan screen time)
@@ -92,7 +110,6 @@ def main() -> None:
 
             h, w, _ = frame.shape
             wajah_ada = False
-            terlalu_dekat = False
 
             if hasil.detections:
                 for det in hasil.detections:
@@ -109,17 +126,9 @@ def main() -> None:
                     bw = int(box.width * w)
                     bh = int(box.height * h)
 
-                    # Estimasi jarak: lebar wajah relatif terhadap lebar frame
-                    rasio = box.width
-                    wajah_dekat = rasio >= TOO_CLOSE_RATIO
-                    if wajah_dekat:
-                        terlalu_dekat = True
-
-                    warna_box = COLOR_RED if wajah_dekat else COLOR_GREEN
-                    cv2.rectangle(frame, (x, y), (x + bw, y + bh), warna_box, 2)
-                    cv2.putText(frame, f"{skor * 100:.0f}% | rasio {rasio:.2f}",
-                                (x, max(20, y - 8)),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, warna_box, 2)
+                    cv2.rectangle(frame, (x, y), (x + bw, y + bh), COLOR_RED, 2)
+                    cv2.putText(frame, f"{skor * 100:.0f}%", (x, max(20, y - 8)),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, COLOR_RED, 2)
 
             # Screen time bertambah hanya saat ada wajah terdeteksi
             if wajah_ada:
@@ -129,23 +138,23 @@ def main() -> None:
             # Tentukan status (batas waktu diprioritaskan)
             if batas_terlampaui:
                 status = "BATAS_WAKTU"
-            elif terlalu_dekat:
-                status = "TERLALU_DEKAT"
+            elif wajah_ada:
+                status = "WAJAH"
             else:
                 status = "AMAN"
 
-            # Kirim (print) hanya saat status berubah
+            # Kirim ke Arduino hanya saat status berubah
             if status != status_sebelumnya:
-                kirim_serial(status)
+                kirim_serial(arduino, status)
                 status_sebelumnya = status
 
             # Overlay status
             if status == "BATAS_WAKTU":
                 teks, warna = "WARNING: TIME LIMIT", COLOR_RED
-            elif status == "TERLALU_DEKAT":
-                teks, warna = "WARNING: TOO CLOSE", COLOR_RED
+            elif status == "WAJAH":
+                teks, warna = "WARNING: FACE DETECTED", COLOR_RED
             else:
-                teks, warna = "SAFE", COLOR_GREEN
+                teks, warna = "SAFE: NO FACE", COLOR_GREEN
             cv2.putText(frame, teks, (10, 30),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.8, warna, 2)
             cv2.putText(frame,
@@ -163,6 +172,7 @@ def main() -> None:
         # Pastikan sumber daya selalu dilepas
         face_detection.close()
         cap.release()
+        arduino.close()
         cv2.destroyAllWindows()
 
 
