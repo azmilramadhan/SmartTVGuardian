@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart TV Guardian — Dashboard Operasional</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-alt: #0b1220;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --green: #10b981;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --blue: #3b82f6;
+      --cyan: #06b6d4;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 14px;
+      line-height: 1.45;
+    }
+
+    /* Bar Status Atas */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 16px;
+      margin-bottom: 14px;
+    }
+    .brand h1 { font-size: 1.15rem; font-weight: 700; letter-spacing: 0.2px; }
+    .brand span { font-size: 0.78rem; color: var(--muted); }
+    .badges { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .badge {
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+    }
+    .badge.online { border-color: var(--green); color: var(--green); }
+    .badge.offline { border-color: var(--red); color: var(--red); }
+    .badge.ai { border-color: var(--cyan); color: var(--cyan); }
+    .badge.rec {
+      border-color: var(--red);
+      color: #fff;
+      background: var(--red);
+      animation: pulse 1.2s infinite;
+    }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+
+    /* Tata Letak 2 Kolom */
+    .grid-main {
+      display: grid;
+      grid-template-columns: 1.02fr 1.28fr;
+      gap: 14px;
+    }
+    @media (max-width: 980px) { .grid-main { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .card-title {
+      font-size: 0.9rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: #e2e8f0;
+    }
+
+    /* Kamera & Jembatan Fisik */
+    .video-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      background: #020617;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .video-wrap img { width: 100%; height: 100%; object-fit: cover; }
+    .cam-controls {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .cam-status-msg {
+      font-size: 0.78rem;
+      margin-top: 6px;
+      min-height: 18px;
+      color: var(--muted);
+    }
+    .sliders-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 12px;
+      align-items: center;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    @media (max-width: 600px) { .sliders-grid { grid-template-columns: 1fr; } }
+
+    /* Telemetri KPI */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    @media (max-width: 640px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+    .kpi {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+    }
+    .kpi label { display: block; font-size: 0.72rem; color: var(--muted); margin-bottom: 4px; }
+    .kpi .val { font-size: 1.22rem; font-weight: 700; }
+    .kpi .sub { font-size: 0.72rem; color: var(--muted); margin-top: 2px; }
+
+    /* Aktuator */
+    .actuators {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .act-box {
+      padding: 9px 12px;
+      border-radius: 8px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      text-align: center;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .act-box.buzzer-on {
+      background: rgba(245, 158, 11, 0.16);
+      border-color: var(--amber);
+      color: var(--amber);
+    }
+    .act-box.ir-on {
+      background: rgba(239, 68, 68, 0.18);
+      border-color: var(--red);
+      color: var(--red);
+    }
+
+    /* Grafik Chart.js */
+    .chart-box {
+      position: relative;
+      height: 250px;
+      width: 100%;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+    }
+
+    /* Log Aktivitas Real-Time */
+    .log-box {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      height: 150px;
+      overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.76rem;
+      color: #cbd5e1;
+    }
+    .log-line { padding: 2px 0; border-bottom: 1px solid rgba(51, 65, 85, 0.35); }
+
+    /* Form & Tombol */
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin-top: 8px;
+    }
+    .field label { display: block; font-size: 0.75rem; color: var(--muted); margin-bottom: 4px; }
+    input[type="text"], input[type="number"], select {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      font-size: 0.85rem;
+    }
+    button {
+      padding: 7px 12px;
+      border-radius: 6px;
+      border: none;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    button:hover { opacity: 0.9; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary { background: var(--blue); color: #fff; }
+    .btn-green { background: var(--green); color: #052e16; }
+    .btn-amber { background: var(--amber); color: #1c1917; }
+    .btn-outline { background: transparent; border: 1px solid var(--border); color: var(--text); }
+    .mode-switch { display: flex; gap: 8px; margin-bottom: 10px; }
+    .mode-switch button { flex: 1; padding: 9px; }
+    .eval-result {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 6px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      font-size: 0.8rem;
+      color: #cbd5e1;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- BAR STATUS ATAS -->
+  <header class="topbar">
+    <div class="brand">
+      <h1>Smart TV Guardian</h1>
+      <span>Sistem Pemantauan Jarak &amp; Screen Time Berbasis Edge-CV + AI</span>
+    </div>
+    <div class="badges">
+      <span id="badgeEsp" class="badge offline">ESP32 Utama: Offline</span>
+      <span id="badgeModel" class="badge">Sumber: Baseline (Threshold)</span>
+      <span id="badgeRec" class="badge rec" style="display:none;">● MEREKAM CSV</span>
+      <a href="/download_csv" style="text-decoration:none;">
+        <button type="button" class="btn-outline" id="btnCsv">Unduh CSV (0 Baris)</button>
+      </a>
+    </div>
+  </header>
+
+  <main class="grid-main">
+    <!-- KOLOM KIRI: KAMERA & KONTROL MODEL -->
+    <section>
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">Kamera CV &amp; Jembatan Fisik (IO13 → D19)</span>
+          <div style="display:flex; gap:6px;">
+            <span id="badgeCv" class="badge">CV: 0</span>
+            <span id="badgePin" class="badge">Pin D19: LOW (0)</span>
+          </div>
+        </div>
+
+        <div class="video-wrap">
+          <img id="videoStream" src="/video_feed" alt="Menunggu aliran kamera ESP32-CAM..." />
+        </div>
+
+        <div class="cam-controls">
+          <input type="text" id="camIp" placeholder="IP ESP32-CAM (contoh: 192.168.43.120 atau 0 untuk webcam)" />
+          <button type="button" class="btn-primary" id="btnConnectCam" onclick="connectCamera()">Konek</button>
+        </div>
+        <div id="camStatusMsg" class="cam-status-msg">
+          Masukkan IP ESP32-CAM dari Serial Monitor lalu klik Konek.
+        </div>
+
+        <div class="sliders-grid">
+          <label>
+            Ambang Wajah: <strong id="confVal">55%</strong>
+            <input type="range" id="confSlider" min="30" max="85" value="55" style="width:100%; margin-top:4px;"
+              oninput="document.getElementById('confVal').innerText = this.value + '%'"
+              onchange="updateCamSettings()" />
+          </label>
+          <label>
+            Kecerahan: <strong id="brightVal">+8</strong>
+            <input type="range" id="brightSlider" min="-20" max="45" value="8" style="width:100%; margin-top:4px;"
+              oninput="document.getElementById('brightVal').innerText = (this.value >= 0 ? '+' : '') + this.value"
+              onchange="updateCamSettings()" />
+          </label>
+          <label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--text);">
+            <input type="checkbox" id="flipCam" onchange="updateCamSettings()" />
+            Putar 180°
+          </label>
+        </div>
+      </div>
+
+      <!-- KONTROL MODE, AKUISISI CSV & PELATIHAN AI -->
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">Mode Operasi, Akuisisi Dataset &amp; Model AI</span>
+        </div>
+
+        <div class="mode-switch">
+          <button type="button" id="btnModeInfer" class="btn-primary" onclick="setMode('inference')">Mode Inferensi AI</button>
+          <button type="button" id="btnModeAcq" class="btn-outline" onclick="setMode('acquisition')">Mode Akuisisi CSV</button>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label>Session ID (Sesi Pengambilan)</label>
+            <input type="text" id="sessionId" value="sesi_1" onchange="syncConfig()" />
+          </div>
+          <div class="field">
+            <label>Label Kelas Ground Truth (Saat Rekam)</label>
+            <select id="targetLabel" onchange="syncConfig()">
+              <option value="0">0 — Aman (Jarak &gt; Batas / Kosong)</option>
+              <option value="1">1 — Bahaya Jarak Terlalu Dekat</option>
+              <option value="2">2 — Screen Time Habis</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Batas Jarak Aman Baseline (cm)</label>
+            <input type="number" id="maxDist" value="80" min="20" max="300" onchange="syncConfig()" />
+          </div>
+          <div class="field">
+            <label>Batas Screen Time Baseline (detik)</label>
+            <input type="number" id="maxScreenTime" value="30" min="5" max="7200" onchange="syncConfig()" />
+          </div>
+        </div>
+
+        <div style="margin-top:12px;">
+          <button type="button" class="btn-green" style="width:100%;" id="btnTrain" onclick="trainModel()">
+            Latih Decision Tree &amp; Bandingkan Baseline
+          </button>
+          <div id="evalResult" class="eval-result">
+            Belum ada model baru dilatih di sesi ini. Sistem menjalankan aturan aktif saat ini.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- KOLOM KANAN: TELEMETRI, GRAFIK REAL-TIME CHART.JS & LOG -->
+    <section>
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">Telemetri Sensor &amp; Status Aktuator</span>
+          <button type="button" class="btn-outline" style="padding:4px 9px; font-size:0.75rem;" onclick="resetScreenTime()">
+            Reset Screen Time
+          </button>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi">
+            <label>Jarak HC-SR04</label>
+            <div class="val" id="valDist">-- cm</div>
+            <div class="sub">Sensor Ultrasonik</div>
+          </div>
+          <div class="kpi">
+            <label>Area Wajah</label>
+            <div class="val" id="valFace">0.0%</div>
+            <div class="sub" id="valConf">Conf: 0%</div>
+          </div>
+          <div class="kpi">
+            <label>Screen Time</label>
+            <div class="val" id="valTime">0.0 dtk</div>
+            <div class="sub">Akumulasi Nonton</div>
+          </div>
+          <div class="kpi">
+            <label>Keputusan Sistem</label>
+            <div class="val" id="valPred" style="font-size:1.02rem; color:var(--green);">0 — AMAN</div>
+            <div class="sub" id="valDangerDur">Durasi bahaya: 0.0s</div>
+          </div>
+        </div>
+
+        <div class="actuators">
+          <div id="boxBuzzer" class="act-box">BUZZER (D13): OFF</div>
+          <div id="boxIr" class="act-box">IR TV (D14): STANDBY</div>
+        </div>
+
+        <!-- GRAFIK GARIS REAL-TIME (CHART.JS) -->
+        <div class="card-header" style="margin-top:6px;">
+          <span class="card-title">Pelacakan Visual Real-Time (30 Sampel / 15 Detik)</span>
+          <span style="font-size:0.75rem; color:var(--muted);">Interval 0,5 dtk</span>
+        </div>
+        <div class="chart-box">
+          <canvas id="telemetryChart"></canvas>
+        </div>
+      </div>
+
+      <!-- LOG KEJADIAN SISTEM REAL-TIME -->
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">Log Kejadian &amp; Diagnostik Real-Time</span>
+          <button type="button" class="btn-outline" style="padding:3px 8px; font-size:0.72rem;" onclick="document.getElementById('eventLog').innerHTML=''">
+            Bersihkan Log
+          </button>
+        </div>
+        <div id="eventLog" class="log-box"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // =========================================================
+    // 1. UTILITAS LOG KEJADIAN REAL-TIME
+    // =========================================================
+    let prevEspState = null;
+    let prevPredState = null;
+    let prevBuzzerState = null;
+    let prevIrState = null;
+
+    function addLog(text, color = '#cbd5e1') {
+      const logBox = document.getElementById('eventLog');
+      const now = new Date().toTimeString().split(' ')[0];
+      const div = document.createElement('div');
+      div.className = 'log-line';
+      div.style.color = color;
+      div.textContent = `[${now}] ${text}`;
+      logBox.prepend(div);
+      while (logBox.children.length > 40) {
+        logBox.removeChild(logBox.lastChild);
+      }
+    }
+
+    // =========================================================
+    // 2. INISIALISASI GRAFIK GARIS REAL-TIME (CHART.JS)
+    // =========================================================
+    const MAX_POINTS = 30;
+    const chartLabels = [];
+    const distData = [];
+    const thresholdData = [];
+    const screenTimeData = [];
+
+    const ctx = document.getElementById('telemetryChart').getContext('2d');
+    const telemetryChart = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: chartLabels,
+        datasets: [
+          {
+            label: 'Jarak Ultrasonik (cm)',
+            data: distData,
+            borderColor: '#06b6d4',
+            backgroundColor: 'rgba(6, 182, 212, 0.14)',
+            borderWidth: 2.2,
+            tension: 0.25,
+            pointRadius: 2.2,
+            spanGaps: false,
+            yAxisID: 'yDist'
+          },
+          {
+            label: 'Batas Aman (cm)',
+            data: thresholdData,
+            borderColor: '#ef4444',
+            borderWidth: 1.5,
+            borderDash: [6, 4],
+            pointRadius: 0,
+            fill: false,
+            yAxisID: 'yDist'
+          },
+          {
+            label: 'Screen Time (dtk)',
+            data: screenTimeData,
+            borderColor: '#f59e0b',
+            borderWidth: 1.8,
+            tension: 0.2,
+            pointRadius: 1.5,
+            yAxisID: 'yTime'
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: {
+            labels: { color: '#cbd5e1', font: { size: 11 } }
+          }
+        },
+        scales: {
+          x: {
+            ticks: { color: '#94a3b8', maxTicksLimit: 8, font: { size: 10 } },
+            grid: { color: 'rgba(51, 65, 85, 0.4)' }
+          },
+          yDist: {
+            type: 'linear',
+            position: 'left',
+            min: 0,
+            suggestedMax: 200,
+            title: { display: true, text: 'Jarak (cm)', color: '#06b6d4', font: { size: 11 } },
+            ticks: { color: '#94a3b8', font: { size: 10 } },
+            grid: { color: 'rgba(51, 65, 85, 0.4)' }
+          },
+          yTime: {
+            type: 'linear',
+            position: 'right',
+            min: 0,
+            suggestedMax: 60,
+            title: { display: true, text: 'Screen Time (dtk)', color: '#f59e0b', font: { size: 11 } },
+            ticks: { color: '#94a3b8', font: { size: 10 } },
+            grid: { drawOnChartArea: false }
+          }
+        }
+      }
+    });
+
+    function pushChartData(distVal, safeLimit, screenSec) {
+      const timeLabel = new Date().toTimeString().split(' ')[0];
+      if (chartLabels.length >= MAX_POINTS) {
+        chartLabels.shift();
+        distData.shift();
+        thresholdData.shift();
+        screenTimeData.shift();
+      }
+      chartLabels.push(timeLabel);
+      const cleanDist = (distVal !== null && distVal !== undefined && !isNaN(distVal)) ? Number(distVal) : null;
+      distData.push(cleanDist);
+      thresholdData.push(Number(safeLimit) || 80);
+      screenTimeData.push(Number(screenSec) || 0);
+      telemetryChart.update('none');
+    }
+
+    // =========================================================
+    // 3. POLLING TELEMETRI REAL-TIME TIAP 500 MS
+    // =========================================================
+    async function fetchStatus() {
+      try {
+        const res = await fetch('/api/status');
+        if (!res.ok) return;
+        const d = await res.json();
+
+        // Status koneksi ESP32 Utama
+        const badgeEsp = document.getElementById('badgeEsp');
+        if (d.hw_connected) {
+          badgeEsp.textContent = 'ESP32 Utama: Online';
+          badgeEsp.className = 'badge online';
+        } else {
+          badgeEsp.textContent = 'ESP32 Utama: Offline';
+          badgeEsp.className = 'badge offline';
+        }
+        if (prevEspState !== d.hw_connected) {
+          addLog(
+            d.hw_connected ? 'ESP32 Utama terhubung ke server Flask.' : 'ESP32 Utama terputus (Offline).',
+            d.hw_connected ? '#10b981' : '#ef4444'
+          );
+          prevEspState = d.hw_connected;
+        }
+
+        // Sumber Keputusan
+        const badgeModel = document.getElementById('badgeModel');
+        badgeModel.textContent = `Sumber: ${d.decision_source}`;
+        badgeModel.className = d.decision_source.includes('AI') ? 'badge ai' : 'badge';
+
+        // Mode Rekam & Jumlah Baris CSV
+        document.getElementById('badgeRec').style.display = (d.mode === 'acquisition') ? 'inline-block' : 'none';
+        document.getElementById('btnCsv').textContent = `Unduh CSV (${d.total_rows ?? 0} Baris)`;
+
+        // Status CV & Pin D19
+        document.getElementById('badgeCv').textContent = `CV: ${d.face_detected_cv}`;
+        document.getElementById('badgePin').textContent = d.cam_pin_d19 ? 'Pin D19: HIGH (1)' : 'Pin D19: LOW (0)';
+
+        // Kartu KPI
+        const distValid = (d.distance_cm !== null && d.distance_cm !== undefined && !isNaN(d.distance_cm));
+        document.getElementById('valDist').textContent = distValid ? `${Number(d.distance_cm).toFixed(1)} cm` : 'NaN';
+        document.getElementById('valFace').textContent = `${Number(d.face_area_pct ?? 0).toFixed(1)}%`;
+        document.getElementById('valConf').textContent = `Conf: ${Math.round((d.face_confidence ?? 0) * 100)}%`;
+        document.getElementById('valTime').textContent = `${Number(d.screen_time_sec ?? 0).toFixed(1)} dtk`;
+        document.getElementById('valDangerDur').textContent = `Durasi bahaya: ${Number(d.danger_duration ?? 0).toFixed(1)}s`;
+
+        // Keputusan Kelas
+        const predEl = document.getElementById('valPred');
+        const pred = Number(d.final_class ?? 0);
+        if (pred === 1) {
+          predEl.textContent = '1 — JARAK DEKAT';
+          predEl.style.color = 'var(--red)';
+        } else if (pred === 2) {
+          predEl.textContent = '2 — SCREEN TIME';
+          predEl.style.color = 'var(--amber)';
+        } else {
+          predEl.textContent = '0 — AMAN';
+          predEl.style.color = 'var(--green)';
+        }
+        if (prevPredState !== pred) {
+          const labelMap = { 0: '0 (AMAN)', 1: '1 (BAHAYA JARAK DEKAT)', 2: '2 (SCREEN TIME HABIS)' };
+          addLog(`Status keputusan berubah -> Kelas ${labelMap[pred] || pred}`, pred === 0 ? '#10b981' : '#f59e0b');
+          prevPredState = pred;
+        }
+
+        // Aktuator Buzzer & IR
+        const boxBuzzer = document.getElementById('boxBuzzer');
+        boxBuzzer.textContent = d.buzzer_active ? 'BUZZER (D13): ON' : 'BUZZER (D13): OFF';
+        boxBuzzer.className = d.buzzer_active ? 'act-box buzzer-on' : 'act-box';
+        if (prevBuzzerState !== d.buzzer_active) {
+          if (d.buzzer_active) addLog('Peringatan Tahap 1: BUZZER (D13) diaktifkan!', '#f59e0b');
+          prevBuzzerState = d.buzzer_active;
+        }
+
+        const boxIr = document.getElementById('boxIr');
+        boxIr.textContent = d.ir_off_active ? 'IR TV (D14): TEMBAK!' : 'IR TV (D14): STANDBY';
+        boxIr.className = d.ir_off_active ? 'act-box ir-on' : 'act-box';
+        if (prevIrState !== d.ir_off_active) {
+          if (d.ir_off_active) addLog('Tindakan Tahap 2: Sinyal IR TV (D14) ditembakkan!', '#ef4444');
+          prevIrState = d.ir_off_active;
+        }
+
+        // Status pesan kamera jika sedang tidak mengetik manual
+        const camMsgEl = document.getElementById('camStatusMsg');
+        if (d.cam_ip && d.cam_status_msg && !camMsgEl.dataset.locked) {
+          camMsgEl.textContent = d.cam_status_msg;
+          camMsgEl.style.color = d.cam_connected ? 'var(--green)' : 'var(--amber)';
+        }
+
+        // Perbarui Grafik Chart.js
+        pushChartData(distValid ? d.distance_cm : null, d.max_distance_cm, d.screen_time_sec);
+
+      } catch (err) {
+        console.error('Polling error:', err);
+      }
+    }
+
+    setInterval(fetchStatus, 500);
+
+    // =========================================================
+    // 4. KONTROL KAMERA, MODE, CSV & PELATIHAN AI
+    // =========================================================
+    async function connectCamera() {
+      const ipVal = document.getElementById('camIp').value.trim();
+      const btn = document.getElementById('btnConnectCam');
+      const msg = document.getElementById('camStatusMsg');
+
+      if (!ipVal) {
+        msg.style.color = 'var(--amber)';
+        msg.textContent = 'Isi IP ESP32-CAM terlebih dahulu (contoh: 192.168.43.120 atau 0).';
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = 'Menguji...';
+      msg.dataset.locked = '1';
+      msg.style.color = 'var(--cyan)';
+      msg.textContent = `Menguji koneksi ke ${ipVal}...`;
+      addLog(`Mencoba menghubungkan kamera ke ${ipVal}...`, '#06b6d4');
+
+      try {
+        const res = await fetch('/api/test_cam', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cam_ip: ipVal })
+        });
+        const data = await res.json();
+        msg.style.color = data.ok ? 'var(--green)' : 'var(--red)';
+        msg.textContent = data.message;
+        addLog(data.message, data.ok ? '#10b981' : '#ef4444');
+
+        if (data.ok) {
+          document.getElementById('videoStream').src = '/video_feed?t=' + Date.now();
+        }
+      } catch (e) {
+        msg.style.color = 'var(--red)';
+        msg.textContent = 'Gagal menghubungi endpoint /api/test_cam.';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Konek';
+        setTimeout(() => { delete msg.dataset.locked; }, 3500);
+      }
+    }
+
+    async function updateCamSettings() {
+      const conf = Number(document.getElementById('confSlider').value) / 100.0;
+      const bright = Number(document.getElementById('brightSlider').value);
+      const flip = document.getElementById('flipCam').checked;
+
+      await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          conf_threshold: conf,
+          brightness_offset: bright,
+          flip_camera: flip
+        })
+      });
+    }
+
+    async function setMode(mode) {
+      document.getElementById('btnModeInfer').className = (mode === 'inference') ? 'btn-primary' : 'btn-outline';
+      document.getElementById('btnModeAcq').className = (mode === 'acquisition') ? 'btn-amber' : 'btn-outline';
+      addLog(`Mode sistem diubah ke: ${mode.toUpperCase()}`, '#3b82f6');
+      await syncConfig(mode);
+    }
+
+    async function syncConfig(forcedMode = null) {
+      const payload = {
+        session_id: document.getElementById('sessionId').value,
+        target_label: Number(document.getElementById('targetLabel').value),
+        max_distance_cm: Number(document.getElementById('maxDist').value),
+        max_screentime_sec: Number(document.getElementById('maxScreenTime').value)
+      };
+      if (forcedMode) payload.mode = forcedMode;
+
+      await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+    }
+
+    async function resetScreenTime() {
+      await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reset_screentime: true })
+      });
+      addLog('Akumulasi Screen Time di-reset ke 0.0 detik.', '#94a3b8');
+    }
+
+    async function trainModel() {
+      const btn = document.getElementById('btnTrain');
+      const box = document.getElementById('evalResult');
+      btn.disabled = true;
+      btn.textContent = 'Melatih Decision Tree...';
+
+      try {
+        const res = await fetch('/api/train_and_eval', { method: 'POST' });
+        const data = await res.json();
+        if (data.ok) {
+          const s = data.stats;
+          box.innerHTML = `
+            <strong>Evaluasi Model Berhasil (${s.sessions} Sesi | ${s.valid_rows}/${s.total_raw} Baris Valid, ${s.nan_removed} NaN dibersihkan)</strong><br/>
+            Akurasi Baseline (If-Else): <strong>${s.acc_baseline}%</strong> &nbsp;|&nbsp;
+            Akurasi Decision Tree AI: <strong style="color:var(--green);">${s.acc_ai}%</strong>
+          `;
+          addLog(`Model AI dilatih! Akurasi Baseline: ${s.acc_baseline}% vs AI: ${s.acc_ai}%`, '#10b981');
+        } else {
+          box.textContent = `Gagal melatih: ${data.message}`;
+          addLog(`Pelatihan gagal: ${data.message}`, '#ef4444');
+        }
+      } catch (e) {
+        box.textContent = 'Terjadi kesalahan jaringan saat melatih model.';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Latih Decision Tree & Bandingkan Baseline';
+      }
+    }
+
+    addLog('Dashboard operasional siap memantau telemetri.', '#94a3b8');
+  </script>
+</body>
+</html>
