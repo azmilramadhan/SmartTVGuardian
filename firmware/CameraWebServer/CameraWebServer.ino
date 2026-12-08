@@ -4,8 +4,8 @@
 #include <WebServer.h>
 #include "esp_http_server.h"
 
-const char *ssid = "NAMA_WIFI";
-const char *password = "PW_WIFI";
+const char *ssid = "POCO M3";
+const char *password = "ayamgoreng";
 
 #define PWDN_GPIO_NUM     32
 #define RESET_GPIO_NUM    -1

@@ -346,6 +346,21 @@
           </div>
         </div>
 
+        <div class="field" style="margin-top:12px;">
+          <label for="trainingSource">Sumber data pelatihan</label>
+          <select id="trainingSource">
+            <option value="session">Data rekaman dashboard (dataset_guardian.csv)</option>
+            <option value="imported" id="importedSource" disabled>Data impor (belum tersedia)</option>
+          </select>
+        </div>
+        <div style="display:flex; gap:8px; margin-top:8px;">
+          <input type="file" id="datasetFile" accept=".csv,text/csv" aria-label="Pilih file dataset CSV" style="flex:1; min-width:0; color:var(--text);" />
+          <button type="button" class="btn-outline" id="btnImport" onclick="importDataset()">Impor CSV</button>
+        </div>
+        <div id="importStatus" class="cam-status-msg" style="margin-top:4px;">
+          CSV wajib memiliki kolom distance_cm, cam_pin_d19, face_area_pct, screen_time_sec, dan label.
+        </div>
+
         <div style="margin-top:12px;">
           <button type="button" class="btn-green" style="width:100%;" id="btnTrain" onclick="trainModel()">
             Latih Decision Tree &amp; Bandingkan Baseline
@@ -733,6 +748,48 @@
       addLog('Akumulasi Screen Time di-reset ke 0.0 detik.', '#94a3b8');
     }
 
+    async function importDataset() {
+      const input = document.getElementById('datasetFile');
+      const status = document.getElementById('importStatus');
+      const btn = document.getElementById('btnImport');
+      const file = input.files[0];
+      if (!file) {
+        status.textContent = 'Pilih file CSV terlebih dahulu.';
+        status.style.color = 'var(--amber)';
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append('file', file);
+      btn.disabled = true;
+      btn.textContent = 'Mengimpor...';
+
+      try {
+        const res = await fetch('/api/import_dataset', { method: 'POST', body: formData });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          status.textContent = data.message || 'File CSV gagal diimpor.';
+          status.style.color = 'var(--amber)';
+          addLog(`Impor dataset gagal: ${status.textContent}`, '#ef4444');
+          return;
+        }
+
+        const source = document.getElementById('importedSource');
+        source.disabled = false;
+        source.textContent = `Data impor: ${data.filename} (${data.rows} baris)`;
+        document.getElementById('trainingSource').value = 'imported';
+        status.textContent = `Berhasil mengimpor ${data.filename} (${data.rows} baris).`;
+        status.style.color = 'var(--green)';
+        addLog(status.textContent, '#10b981');
+      } catch (e) {
+        status.textContent = 'Terjadi kesalahan jaringan saat mengimpor CSV.';
+        status.style.color = 'var(--amber)';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Impor CSV';
+      }
+    }
+
     async function trainModel() {
       const btn = document.getElementById('btnTrain');
       const box = document.getElementById('evalResult');
@@ -740,12 +797,16 @@
       btn.textContent = 'Melatih Decision Tree...';
 
       try {
-        const res = await fetch('/api/train_and_eval', { method: 'POST' });
+        const res = await fetch('/api/train_and_eval', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ source: document.getElementById('trainingSource').value })
+        });
         const data = await res.json();
-        if (data.ok) {
+        if (res.ok && data.ok) {
           const s = data.stats;
           box.innerHTML = `
-            <strong>Evaluasi Model Berhasil (${s.sessions} Sesi | ${s.valid_rows}/${s.total_raw} Baris Valid, ${s.nan_removed} NaN dibersihkan)</strong><br/>
+            <strong>Evaluasi Model Berhasil — ${s.source} (${s.sessions} Sesi | ${s.valid_rows}/${s.total_raw} Baris Valid, ${s.nan_removed} NaN dibersihkan)</strong><br/>
             Akurasi Baseline (If-Else): <strong>${s.acc_baseline}%</strong> &nbsp;|&nbsp;
             Akurasi Decision Tree AI: <strong style="color:var(--green);">${s.acc_ai}%</strong>
           `;

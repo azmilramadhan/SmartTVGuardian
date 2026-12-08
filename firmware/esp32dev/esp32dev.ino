@@ -5,10 +5,10 @@
 #include <IRremoteESP8266.h>
 #include <IRsend.h>
 
-const char* ssid = "NAMA_WIFI";
-const char* password = "PW_WIFI";
+const char* ssid = "POCO M3";
+const char* password = "ayamgoreng";
 // Pastikan IP ini sama dengan IPv4 Laptop kamu (cek via ipconfig di CMD)
-const char* serverUrl = "http://IP_ADDRESS:5000/api/telemetry";
+const char* serverUrl = "http://10.52.44.174:5000/api/telemetry";
 
 const int trigPin = 2;       
 const int echoPin = 4;

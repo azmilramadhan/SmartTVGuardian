@@ -14,11 +14,14 @@ from flask import Flask, render_template, request, jsonify, Response, send_file
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import accuracy_score
+from werkzeug.utils import secure_filename
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
 
 CSV_FILE = "dataset_guardian.csv"
 MODEL_FILE = "model_ai.pkl"
+TRAINING_FEATURES = ["distance_cm", "cam_pin_d19", "face_area_pct", "screen_time_sec"]
 YUNET_MODEL = "face_detection_yunet_2023mar.onnx"
 YUNET_URL = "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
 SAMPLE_INTERVAL = 0.5  # 2 Hz (500 ms)
@@ -115,6 +118,10 @@ CSV_HEADERS = [
     "timestamp", "session_id", "distance_cm", "cam_pin_d19",
     "face_confidence", "face_area_pct", "screen_time_sec", "label"
 ]
+imported_dataset_lock = threading.Lock()
+imported_dataset = None
+imported_dataset_name = None
+
 if not os.path.exists(CSV_FILE):
     with open(CSV_FILE, mode="w", newline="") as f:
         csv.writer(f).writerow(CSV_HEADERS)
@@ -551,25 +558,79 @@ def config():
     return jsonify({"ok": True})
 
 
+@app.route("/api/import_dataset", methods=["POST"])
+def import_dataset():
+    global imported_dataset, imported_dataset_name
+
+    uploaded_file = request.files.get("file")
+    if uploaded_file is None or not uploaded_file.filename:
+        return jsonify({"ok": False, "message": "Pilih file CSV untuk diimpor."}), 400
+    if not uploaded_file.filename.lower().endswith(".csv"):
+        return jsonify({"ok": False, "message": "Format file harus CSV."}), 400
+
+    try:
+        df = pd.read_csv(uploaded_file)
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError, ValueError):
+        return jsonify({"ok": False, "message": "File tidak dapat dibaca sebagai CSV yang valid."}), 400
+
+    required_columns = set(TRAINING_FEATURES + ["label"])
+    missing_columns = sorted(required_columns.difference(df.columns))
+    if missing_columns:
+        return jsonify({
+            "ok": False,
+            "message": f"Kolom wajib tidak ditemukan: {', '.join(missing_columns)}."
+        }), 400
+    if df.empty:
+        return jsonify({"ok": False, "message": "File CSV tidak berisi data."}), 400
+
+    with imported_dataset_lock:
+        imported_dataset = df
+        imported_dataset_name = secure_filename(uploaded_file.filename)
+
+    return jsonify({
+        "ok": True,
+        "filename": imported_dataset_name,
+        "rows": len(df)
+    })
+
+
+@app.errorhandler(413)
+def request_entity_too_large(_error):
+    return jsonify({"ok": False, "message": "Ukuran file CSV maksimal 16 MB."}), _error.code or 413
+
+
 @app.route("/api/train_and_eval", methods=["POST"])
 def train_and_eval():
     global ai_model
-    if not os.path.exists(CSV_FILE):
-        return jsonify({"ok": False, "message": "File CSV belum ada."}), 400
+    data = request.get_json(silent=True) or {}
+    source = data.get("source", "session")
+    if source == "session":
+        if not os.path.exists(CSV_FILE):
+            return jsonify({"ok": False, "message": "File CSV sesi belum ada."}), 400
+        df_raw = pd.read_csv(CSV_FILE)
+        source_name = "Data rekaman sesi"
+    elif source == "imported":
+        with imported_dataset_lock:
+            if imported_dataset is None:
+                return jsonify({"ok": False, "message": "Impor file CSV terlebih dahulu."}), 400
+            df_raw = imported_dataset.copy()
+            source_name = imported_dataset_name or "Data impor"
+    else:
+        return jsonify({"ok": False, "message": "Sumber data pelatihan tidak valid."}), 400
 
-    df_raw = pd.read_csv(CSV_FILE)
     total_raw = len(df_raw)
-    df_raw["distance_cm"] = pd.to_numeric(df_raw["distance_cm"], errors="coerce")
+    for column in TRAINING_FEATURES + ["label"]:
+        df_raw[column] = pd.to_numeric(df_raw[column], errors="coerce")
     nan_count = int(df_raw["distance_cm"].isna().sum())
-    df = df_raw.dropna(subset=["distance_cm", "cam_pin_d19", "face_area_pct", "screen_time_sec", "label"]).copy()
+    df = df_raw.dropna(subset=TRAINING_FEATURES + ["label"]).copy()
 
     if len(df) < 20 or df["label"].nunique() < 2:
         return jsonify({
             "ok": False,
-            "message": f"Data valid baru {len(df)} baris ({df['label'].nunique()} kelas). Rekam minimal 20 baris dan 2 kelas berbeda."
+            "message": f"Data valid baru {len(df)} baris ({df['label'].nunique()} kelas). Sediakan minimal 20 baris valid dan 2 kelas berbeda."
         }), 400
 
-    X = df[["distance_cm", "cam_pin_d19", "face_area_pct", "screen_time_sec"]].values
+    X = df[TRAINING_FEATURES].values
     y = df["label"].astype(int).values
 
     X_train, X_test, y_train, y_test = train_test_split(
@@ -600,7 +661,8 @@ def train_and_eval():
             "total_raw": total_raw,
             "nan_removed": nan_count,
             "valid_rows": len(df),
-            "sessions": int(df["session_id"].nunique()),
+            "sessions": int(df["session_id"].nunique()) if "session_id" in df else 1,
+            "source": source_name,
             "acc_baseline": acc_base,
             "acc_ai": acc_ai
         }

@@ -16,7 +16,7 @@ Sistem pemantauan jarak aman dan durasi menonton televisi (*screen time*) secara
 * **Mitigasi Bertahap Berbasis Driver Transistor:**
   * **Tahap 1 (Bahaya $\ge 1,5\text{ detik}$):** Mengaktifkan **Buzzer Pasif** (`D13`) sebagai peringatan audio.
   * **Tahap 2 (Bahaya $\ge 3,0\text{ detik}$):** Menembakkan sinyal **IR Transmitter** (`D14`) untuk mematikan TV secara otomatis.
-* **Dashboard Operasional Web:** Dilengkapi *live stream* kamera, grafik garis *real-time* (**Chart.js**), pengatur parameter ambang batas, pelatihan model satu klik, dan log diagnostik.
+* **Dashboard Operasional Web:** Dilengkapi *live stream* kamera, grafik garis *real-time* (**Chart.js**), pengatur parameter ambang batas, pelatihan model satu klik dari data rekaman maupun CSV impor, dan log diagnostik.
 
 ---
 
@@ -101,6 +101,8 @@ pip install -r requirements.txt
 python app.py
 ```
 Buka browser dan akses **`http://localhost:5000`**, masukkan alamat IP ESP32-CAM pada panel kamera, lalu klik **Konek**.
+
+Untuk melatih model dari dataset eksternal, pilih file CSV pada panel **Akuisisi Dataset & Model AI**, klik **Impor CSV**, lalu pilih **Data impor** sebagai sumber pelatihan. CSV harus memiliki kolom `distance_cm`, `cam_pin_d19`, `face_area_pct`, `screen_time_sec`, dan `label`; `session_id` bersifat opsional. File impor dibatasi 16 MB dan tersedia selama dashboard berjalan. Data rekaman di `dataset_guardian.csv` tidak ditimpa oleh proses impor.
 
 ---
 
