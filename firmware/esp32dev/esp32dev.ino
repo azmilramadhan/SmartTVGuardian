@@ -8,7 +8,7 @@
 const char* ssid = "POCO M3";
 const char* password = "ayamgoreng";
 // Pastikan IP ini sama dengan IPv4 Laptop kamu (cek via ipconfig di CMD)
-const char* serverUrl = "http://10.52.44.174:5000/api/telemetry";
+const char* serverUrl = "http://10.172.68.174:5000/api/telemetry";
 
 const int trigPin = 2;       
 const int echoPin = 4;

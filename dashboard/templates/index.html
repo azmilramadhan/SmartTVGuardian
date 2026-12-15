@@ -248,6 +248,77 @@
       color: #cbd5e1;
       line-height: 1.5;
     }
+
+    /* Photobooth */
+    .pb-card { grid-column: 1 / -1; margin-bottom: 0; }
+    .pb-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+      gap: 14px;
+      align-items: start;
+    }
+    @media (max-width: 980px) { .pb-layout { grid-template-columns: 1fr; } }
+    .pb-preview {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      background: #020617;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .pb-preview img, .pb-preview video { position: absolute; display: block; }
+    .pb-preview .pb-live { object-fit: cover; background: #0b1220; }
+    .pb-preview .pb-live.pb-mirrored { transform: scaleX(-1); }
+    .pb-preview .pb-frame { inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    .pb-count {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-size: clamp(4rem, 16vw, 9rem);
+      font-weight: 800;
+      color: #fff;
+      text-shadow: 0 4px 24px rgba(0, 0, 0, 0.75), 0 0 6px rgba(0, 0, 0, 0.9);
+      pointer-events: none;
+    }
+    .pb-flash {
+      position: absolute;
+      inset: 0;
+      background: #fff;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .pb-flash.go { animation: pbflash 0.45s ease-out; }
+    @keyframes pbflash { 0% { opacity: 0.9; } 100% { opacity: 0; } }
+    .pb-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .pb-controls label { font-size: 0.78rem; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+    .pb-controls select { width: auto; }
+    .pb-status { font-size: 0.8rem; margin-top: 8px; min-height: 18px; color: var(--muted); }
+    .pb-strip-wrap {
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+    }
+    .pb-strip-wrap canvas {
+      display: block;
+      width: auto;
+      height: auto;
+      max-width: 100%;
+      max-height: 640px;
+      border-radius: 4px;
+    }
   </style>
 </head>
 <body>
@@ -429,6 +500,60 @@
           </button>
         </div>
         <div id="eventLog" class="log-box"></div>
+      </div>
+    </section>
+
+    <!-- PHOTOBOOTH: 3 FOTO, STRIP VERTIKAL 3x TEMPLATE 4:3 -->
+    <section class="card pb-card" id="photobooth">
+      <div class="card-header">
+        <span class="card-title">Photobooth Smart TV Guardian</span>
+        <span class="badge" id="pbBadge">Foto 0/3</span>
+      </div>
+
+      <div class="pb-layout">
+        <div>
+          <div class="pb-preview" id="pbPreview">
+            <video id="pbLive" class="pb-live" autoplay playsinline muted aria-label="Pratinjau kamera laptop"></video>
+            <img id="pbFrame" class="pb-frame" src="/photobooth_frame.png" alt="Template photobooth" />
+            <div id="pbCount" class="pb-count"></div>
+            <div id="pbFlash" class="pb-flash"></div>
+          </div>
+
+          <div class="pb-controls">
+            <button type="button" class="btn-outline" id="pbCamera" onclick="pbToggleCamera()">Aktifkan Kamera Laptop</button>
+            <button type="button" class="btn-outline" id="pbDriveConnect" onclick="pbConnectDrive()">Hubungkan Google Drive</button>
+            <button type="button" class="btn-green" id="pbStart" onclick="pbStartSession()">Mulai Foto (3x)</button>
+            <button type="button" class="btn-amber" id="pbCancel" onclick="pbCancelSession()" style="display:none;">Batal</button>
+            <button type="button" class="btn-outline" id="pbReset" onclick="pbReset()">Ulangi</button>
+            <button type="button" class="btn-outline" id="pbMirror" aria-pressed="true" onclick="pbToggleMirror()">Mirror sumbu Y: Aktif</button>
+            <label style="cursor:pointer;">
+              <input type="checkbox" id="pbAutoDrive" checked />
+              Simpan otomatis ke Drive
+            </label>
+            <label>Hitung mundur
+              <select id="pbCountdown">
+                <option value="3" selected>3 dtk</option>
+                <option value="5">5 dtk</option>
+                <option value="8">8 dtk</option>
+              </select>
+            </label>
+            <label style="cursor:pointer;">
+              <input type="checkbox" id="pbAutoDownload" />
+              Unduh otomatis setelah 3 foto
+            </label>
+          </div>
+          <div id="pbStatus" class="pb-status">Aktifkan kamera laptop, izinkan akses saat diminta browser, lalu mulai sesi foto.</div>
+          <div id="pbDriveStatus" class="pb-status">Memeriksa koneksi Google Drive...</div>
+        </div>
+
+        <div>
+          <div class="pb-strip-wrap">
+            <canvas id="pbStrip" width="1600" height="3600"></canvas>
+          </div>
+          <button type="button" class="btn-primary" style="width:100%; margin-top:10px;" id="pbDownload" onclick="pbDownload()" disabled>
+            Unduh Strip Photobooth (PNG)
+          </button>
+        </div>
       </div>
     </section>
   </main>
@@ -822,6 +947,435 @@
         btn.textContent = 'Latih Decision Tree & Bandingkan Baseline';
       }
     }
+
+  </script>
+
+  <!-- Photobooth dipisah agar tetap jalan walau Chart.js (CDN) gagal dimuat -->
+  <script>
+    // =========================================================
+    // 5. PHOTOBOOTH (3 FOTO -> STRIP VERTIKAL 3x TEMPLATE 4:3)
+    // =========================================================
+    const PB = {
+      frameW: 1600, frameH: 1200, shots: 3,
+      // area foto pada template (px, skala 1600x1200) + sedikit overscan agar tidak ada celah
+      hole: { x: 150, y: 196, w: 1300, h: 853 },
+      overscan: 2,
+      images: [],          // ImageBitmap foto yang sudah diambil
+      template: null,      // Image template (cache)
+      cameraStream: null,
+      cameraStarting: false,
+      driveConnected: false,
+      driveConnecting: false,
+      outputFilename: null,
+      mirror: true,
+      running: false,
+      cancel: false,
+      dirty: false         // ada strip lengkap yang belum diunduh
+    };
+
+    const pbEls = {
+      live: document.getElementById('pbLive'),
+      frame: document.getElementById('pbFrame'),
+      count: document.getElementById('pbCount'),
+      flash: document.getElementById('pbFlash'),
+      status: document.getElementById('pbStatus'),
+      badge: document.getElementById('pbBadge'),
+      start: document.getElementById('pbStart'),
+      camera: document.getElementById('pbCamera'),
+      driveConnect: document.getElementById('pbDriveConnect'),
+      driveStatus: document.getElementById('pbDriveStatus'),
+      autoDrive: document.getElementById('pbAutoDrive'),
+      mirror: document.getElementById('pbMirror'),
+      cancel: document.getElementById('pbCancel'),
+      reset: document.getElementById('pbReset'),
+      dl: document.getElementById('pbDownload'),
+      strip: document.getElementById('pbStrip')
+    };
+
+    function pbSetStatus(text, color = 'var(--muted)') {
+      pbEls.status.textContent = text;
+      pbEls.status.style.color = color;
+    }
+
+    const pbSleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+    // Posisi gambar kamera di pratinjau = area foto pada template (persen)
+    (function pbLayoutLive() {
+      const o = PB.overscan, h = PB.hole;
+      const s = pbEls.live.style;
+      s.left = ((h.x - o) / PB.frameW * 100) + '%';
+      s.top = ((h.y - o) / PB.frameH * 100) + '%';
+      s.width = ((h.w + 2 * o) / PB.frameW * 100) + '%';
+      s.height = ((h.h + 2 * o) / PB.frameH * 100) + '%';
+    })();
+
+    function pbSetMirror() {
+      pbEls.live.classList.toggle('pb-mirrored', PB.mirror);
+      pbEls.mirror.textContent = `Mirror sumbu Y: ${PB.mirror ? 'Aktif' : 'Nonaktif'}`;
+      pbEls.mirror.setAttribute('aria-pressed', String(PB.mirror));
+      if (PB.template) pbRender(pbEls.strip);
+    }
+    function pbToggleMirror() {
+      if (PB.running) return;
+      PB.mirror = !PB.mirror;
+      pbSetMirror();
+    }
+    pbSetMirror();
+
+    function pbCameraError(error) {
+      if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        return 'Browser tidak mengizinkan kamera pada alamat ini. Buka dashboard di http://localhost:5000 atau gunakan HTTPS.';
+      }
+      if (error && error.name === 'NotAllowedError') {
+        return 'Izin kamera ditolak atau diblokir. Izinkan kamera untuk situs ini di browser dan aktifkan akses kamera aplikasi desktop pada pengaturan Privasi Windows.';
+      }
+      if (error && error.name === 'NotFoundError') {
+        return 'Kamera laptop tidak ditemukan. Sambungkan atau aktifkan kamera, lalu coba lagi.';
+      }
+      if (error && error.name === 'NotReadableError') {
+        return 'Kamera tidak dapat dibuka. Tutup aplikasi lain yang sedang memakai kamera lalu coba lagi.';
+      }
+      return `Kamera gagal dibuka: ${error && error.message ? error.message : 'kesalahan tidak diketahui.'}`;
+    }
+
+    async function pbStartCamera() {
+      if (PB.cameraStream && PB.cameraStream.getVideoTracks().some(track => track.readyState === 'live')) return;
+      if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error(pbCameraError());
+      }
+
+      PB.cameraStarting = true;
+      pbUpdateUi();
+      pbSetStatus('Meminta izin kamera laptop dari browser...', 'var(--cyan)');
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: 'user' }
+        });
+        PB.cameraStream = stream;
+        pbEls.live.srcObject = stream;
+        await pbEls.live.play();
+        pbSetStatus('Kamera laptop aktif. Siap mengambil foto.', 'var(--green)');
+      } catch (error) {
+        if (stream) stream.getTracks().forEach(track => track.stop());
+        PB.cameraStream = null;
+        pbEls.live.srcObject = null;
+        throw new Error(pbCameraError(error));
+      } finally {
+        PB.cameraStarting = false;
+        pbUpdateUi();
+      }
+    }
+
+    function pbStopCamera() {
+      if (PB.cameraStream) PB.cameraStream.getTracks().forEach(track => track.stop());
+      PB.cameraStream = null;
+      pbEls.live.srcObject = null;
+      pbUpdateUi();
+    }
+
+    async function pbToggleCamera() {
+      if (PB.cameraStream) {
+        pbStopCamera();
+        pbSetStatus('Kamera laptop dimatikan.');
+        return;
+      }
+      try {
+        await pbStartCamera();
+      } catch (error) {
+        pbSetStatus(error.message, 'var(--red)');
+      }
+    }
+
+    window.addEventListener('pagehide', pbStopCamera);
+
+    pbEls.frame.addEventListener('error', () => {
+      pbSetStatus('Template tidak ditemukan. Taruh photobooth_frame.png sejajar dengan app.py lalu muat ulang halaman.', 'var(--red)');
+    });
+
+    function pbLoadTemplate() {
+      if (PB.template) return Promise.resolve(PB.template);
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => { PB.template = img; resolve(img); };
+        img.onerror = () => reject(new Error('Template photobooth_frame.png tidak bisa dimuat.'));
+        img.src = '/photobooth_frame.png';
+      });
+    }
+
+    // Gambar foto menutupi kotak (seperti object-fit: cover)
+    function pbDrawCover(ctx, img, dx, dy, dw, dh, mirror = false) {
+      const iw = img.width, ih = img.height;
+      const scale = Math.max(dw / iw, dh / ih);
+      const sw = dw / scale, sh = dh / scale;
+      const sx = (iw - sw) / 2, sy = (ih - sh) / 2;
+      ctx.save();
+      ctx.translate(dx + dw / 2, dy + dh / 2);
+      ctx.scale(mirror ? -1 : 1, 1);
+      ctx.drawImage(img, sx, sy, sw, sh, -dw / 2, -dh / 2, dw, dh);
+      ctx.restore();
+    }
+
+    // Susun strip: foto di bawah, template transparan di atas, ditumpuk ke bawah
+    function pbRender(canvas, upTo) {
+      const ctx = canvas.getContext('2d');
+      const { frameW: W, frameH: H, shots: N, hole: h, overscan: o } = PB;
+      canvas.width = W;
+      canvas.height = H * N;
+      ctx.fillStyle = '#0b1220';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      for (let i = 0; i < N; i++) {
+        const oy = i * H;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, oy, W, H);
+        ctx.clip();
+        if (PB.images[i]) {
+          pbDrawCover(ctx, PB.images[i], h.x - o, oy + h.y - o, h.w + 2 * o, h.h + 2 * o, PB.mirror);
+        } else {
+          ctx.fillStyle = '#16233b';
+          ctx.fillRect(h.x, oy + h.y, h.w, h.h);
+          ctx.fillStyle = '#64748b';
+          ctx.font = '700 64px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(`Foto ${i + 1}`, h.x + h.w / 2, oy + h.y + h.h / 2);
+        }
+        ctx.restore();
+        if (PB.template) ctx.drawImage(PB.template, 0, oy, W, H);
+      }
+    }
+
+    function pbUpdateUi() {
+      const n = PB.images.length;
+      pbEls.badge.textContent = `Foto ${n}/${PB.shots}`;
+      pbEls.camera.textContent = PB.cameraStream ? 'Matikan Kamera' : 'Aktifkan Kamera Laptop';
+      pbEls.camera.disabled = PB.running || PB.cameraStarting;
+      pbEls.driveConnect.disabled = PB.driveConnecting;
+      pbEls.driveConnect.textContent = PB.driveConnected ? 'Google Drive Tersambung' : 'Hubungkan Google Drive';
+      pbEls.mirror.disabled = PB.running;
+      pbEls.start.disabled = PB.running;
+      pbEls.reset.disabled = PB.running;
+      pbEls.start.style.display = PB.running ? 'none' : '';
+      pbEls.cancel.style.display = PB.running ? '' : 'none';
+      pbEls.dl.disabled = !(n === PB.shots && !PB.running);
+    }
+
+    function pbSetDriveStatus(text, color = 'var(--muted)') {
+      pbEls.driveStatus.textContent = text;
+      pbEls.driveStatus.style.color = color;
+    }
+
+    async function pbRefreshDriveStatus() {
+      const response = await fetch('/api/drive/status', { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Gagal memeriksa koneksi Google Drive.');
+      PB.driveConnected = Boolean(data.connected);
+      pbSetDriveStatus(data.message);
+      pbUpdateUi();
+      return data;
+    }
+
+    async function pbConnectDrive() {
+      if (PB.driveConnecting) return;
+      const popup = window.open('about:blank', 'googleDriveAuth', 'popup,width=600,height=720');
+      if (!popup) {
+        pbSetDriveStatus('Popup diblokir. Izinkan popup untuk localhost lalu coba lagi.', 'var(--red)');
+        return;
+      }
+
+      PB.driveConnecting = true;
+      pbUpdateUi();
+      pbSetDriveStatus('Membuka halaman izin Google...', 'var(--cyan)');
+      try {
+        const response = await fetch('/api/drive/auth', { method: 'POST' });
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.message || 'Gagal memulai login Google.');
+        popup.location.href = data.authorization_url;
+        pbSetDriveStatus('Selesaikan login dan izin Google di jendela yang terbuka.', 'var(--cyan)');
+
+        const deadline = Date.now() + 180000;
+        while (Date.now() < deadline) {
+          await pbSleep(1500);
+          const status = await pbRefreshDriveStatus();
+          if (status.connected) {
+            pbSetDriveStatus('Google Drive tersambung. Foto berikutnya akan disimpan otomatis.', 'var(--green)');
+            return;
+          }
+          if (popup.closed) {
+            pbSetDriveStatus('Jendela login ditutup sebelum Drive tersambung.', 'var(--amber)');
+            return;
+          }
+          pbSetDriveStatus('Menunggu persetujuan Google...', 'var(--cyan)');
+        }
+        pbSetDriveStatus('Waktu login habis. Klik Hubungkan Google Drive untuk mencoba lagi.', 'var(--amber)');
+      } catch (error) {
+        if (!popup.closed) popup.close();
+        pbSetDriveStatus(error.message, 'var(--red)');
+      } finally {
+        PB.driveConnecting = false;
+        pbUpdateUi();
+      }
+    }
+
+    async function pbUploadToDrive() {
+      if (!PB.driveConnected) {
+        try {
+          await pbRefreshDriveStatus();
+        } catch (error) {
+          pbSetDriveStatus(`Tidak bisa memeriksa Drive: ${error.message}`, 'var(--red)');
+          return;
+        }
+      }
+      if (!PB.driveConnected) {
+        pbSetDriveStatus('Foto belum diunggah. Hubungkan Google Drive; strip tetap bisa diunduh.', 'var(--amber)');
+        return;
+      }
+
+      pbSetDriveStatus('Mengunggah foto ke Google Drive...', 'var(--cyan)');
+      try {
+        const blob = await pbRenderStripBlob();
+        if (!blob) throw new Error('Gagal membuat PNG photobooth.');
+        const formData = new FormData();
+        formData.append('file', blob, PB.outputFilename);
+        const response = await fetch('/api/drive/upload', { method: 'POST', body: formData });
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.message || 'Upload ke Google Drive gagal.');
+        pbSetDriveStatus(`Tersimpan di Google Drive: ${data.name}`, 'var(--green)');
+        addLog(`Photobooth tersimpan di Google Drive: ${data.name}`, '#10b981');
+      } catch (error) {
+        pbSetDriveStatus(`Upload Drive gagal: ${error.message}`, 'var(--red)');
+        addLog(`Upload Google Drive gagal: ${error.message}`, '#ef4444');
+      }
+    }
+
+    async function pbCapture() {
+      if (!PB.cameraStream || pbEls.live.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
+          !pbEls.live.videoWidth || !pbEls.live.videoHeight) {
+        throw new Error('Kamera belum siap. Aktifkan kamera laptop dan pastikan pratinjau sudah tampil.');
+      }
+      return await createImageBitmap(pbEls.live);
+    }
+
+    async function pbCountdown(seconds) {
+      pbEls.count.style.display = 'flex';
+      for (let s = seconds; s >= 1; s--) {
+        if (PB.cancel) break;
+        pbEls.count.textContent = s;
+        await pbSleep(1000);
+      }
+      pbEls.count.style.display = 'none';
+      pbEls.count.textContent = '';
+    }
+
+    function pbFlash() {
+      pbEls.flash.classList.remove('go');
+      void pbEls.flash.offsetWidth;   // restart animasi
+      pbEls.flash.classList.add('go');
+    }
+
+    async function pbStartSession() {
+      if (PB.running) return;
+      PB.running = true;
+      PB.cancel = false;
+      PB.outputFilename = null;
+      PB.images.forEach(b => b.close && b.close());
+      PB.images = [];
+      pbUpdateUi();
+
+      try {
+        await pbStartCamera();
+        await pbLoadTemplate();
+        pbRender(pbEls.strip);
+        const seconds = Number(document.getElementById('pbCountdown').value) || 3;
+        addLog(`Photobooth dimulai (${PB.shots} foto, hitung mundur ${seconds} dtk).`, '#3b82f6');
+
+        for (let i = 0; i < PB.shots; i++) {
+          pbSetStatus(`Foto ${i + 1} dari ${PB.shots} — bersiap dan lihat ke kamera!`, 'var(--cyan)');
+          await pbCountdown(seconds);
+          if (PB.cancel) break;
+
+          const bmp = await pbCapture();
+          pbFlash();
+          PB.images.push(bmp);
+          pbRender(pbEls.strip);
+          pbUpdateUi();
+          addLog(`Photobooth: foto ${i + 1}/${PB.shots} diambil.`, '#94a3b8');
+          if (i < PB.shots - 1) await pbSleep(900);
+        }
+
+        if (PB.cancel) {
+          pbSetStatus('Sesi photobooth dibatalkan.', 'var(--amber)');
+        } else {
+          PB.dirty = true;
+          PB.outputFilename = pbBuildFilename();
+          pbSetStatus('Selesai! Strip siap diunduh.', 'var(--green)');
+          addLog('Photobooth selesai: strip 3 foto siap diunduh.', '#10b981');
+          if (pbEls.autoDrive.checked) await pbUploadToDrive();
+          if (document.getElementById('pbAutoDownload').checked) pbDownload();
+        }
+      } catch (err) {
+        pbSetStatus(err.message || 'Photobooth gagal.', 'var(--red)');
+        addLog(`Photobooth gagal: ${err.message}`, '#ef4444');
+        pbEls.count.style.display = 'none';
+      } finally {
+        PB.running = false;
+        pbUpdateUi();
+      }
+    }
+
+    function pbCancelSession() {
+      PB.cancel = true;
+      pbSetStatus('Membatalkan...', 'var(--amber)');
+    }
+
+    function pbReset() {
+      if (PB.running) return;
+      PB.images.forEach(b => b.close && b.close());
+      PB.images = [];
+      PB.dirty = false;
+      PB.outputFilename = null;
+      pbRender(pbEls.strip);
+      pbSetStatus('Siap. Klik “Mulai Foto (3x)” untuk sesi baru.');
+      pbUpdateUi();
+    }
+
+    function pbBuildFilename() {
+      const d = new Date();
+      const p = (n) => String(n).padStart(2, '0');
+      return `photobooth-smart-tv-guardian-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.png`;
+    }
+
+    function pbRenderStripBlob() {
+      const out = document.createElement('canvas');
+      pbRender(out);
+      return new Promise(resolve => out.toBlob(resolve, 'image/png'));
+    }
+
+    function pbDownload() {
+      if (PB.images.length !== PB.shots) return;
+      const name = PB.outputFilename || pbBuildFilename();
+      pbRenderStripBlob().then(blob => {
+        if (!blob) { pbSetStatus('Gagal membuat file PNG.', 'var(--red)'); return; }
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+        pbSetStatus(`Terunduh: ${name}`, 'var(--green)');
+        addLog(`Photobooth diunduh: ${name}`, '#10b981');
+      });
+    }
+
+    // Tampilan awal strip (slot kosong + template)
+    pbLoadTemplate().then(() => pbRender(pbEls.strip)).catch(() => pbRender(pbEls.strip));
+    pbUpdateUi();
+    pbRefreshDriveStatus().catch(error => {
+      pbSetDriveStatus(`Tidak bisa memeriksa Drive: ${error.message}`, 'var(--red)');
+    });
 
     addLog('Dashboard operasional siap memantau telemetri.', '#94a3b8');
   </script>

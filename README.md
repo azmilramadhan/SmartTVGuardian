@@ -102,6 +102,17 @@ python app.py
 ```
 Buka browser dan akses **`http://localhost:5000`**, masukkan alamat IP ESP32-CAM pada panel kamera, lalu klik **Konek**.
 
+Untuk memakai **Photobooth dengan kamera laptop**, buka dashboard melalui `http://localhost:5000` (atau HTTPS), lalu klik **Aktifkan Kamera Laptop** dan izinkan akses kamera pada dialog browser. Tombol **Mirror sumbu Y** membalik pratinjau sekaligus foto hasil. Jika izin pernah ditolak, ubah izin kamera situs di pengaturan browser dan coba lagi. Kamera laptop ini dipakai langsung oleh browser untuk pratinjau dan foto; stream kamera ESP32 pada panel pemantauan tetap terpisah.
+
+### Simpan otomatis ke Google Drive
+1. Di Google Cloud Console, pilih/buat project dan aktifkan **Google Drive API**.
+2. Konfigurasikan OAuth consent screen. Jika aplikasi berstatus *Testing*, tambahkan akun Google yang akan dipakai sebagai test user.
+3. Buat OAuth Client ID bertipe **Web application** dan tambahkan redirect URI `http://localhost:5000/oauth2callback`.
+4. Unduh file client JSON dan simpan sebagai `dashboard/google_oauth_client.json`. File token hasil login disimpan lokal sebagai `dashboard/google_drive_token.json`; keduanya sudah diabaikan Git.
+5. Pastikan akun Google yang akan login memiliki akses **Editor** ke [folder photobooth ini](https://drive.google.com/drive/folders/1yWlpPZGpLPwXLRdlIq1LFNrJPodeMIB0). Jalankan ulang dashboard, klik **Hubungkan Google Drive**, lalu setujui izin Google. Setelah terhubung, opsi **Simpan otomatis ke Drive** mengunggah setiap strip yang selesai ke folder tersebut; tombol unduh PNG tetap tersedia.
+
+Login menggunakan izin Google Drive untuk menyimpan berkas ke folder yang sudah ada. Gunakan hanya file OAuth client milik project Google Cloud Anda dan jangan membagikan file credential/token.
+
 Untuk melatih model dari dataset eksternal, pilih file CSV pada panel **Akuisisi Dataset & Model AI**, klik **Impor CSV**, lalu pilih **Data impor** sebagai sumber pelatihan. CSV harus memiliki kolom `distance_cm`, `cam_pin_d19`, `face_area_pct`, `screen_time_sec`, dan `label`; `session_id` bersifat opsional. File impor dibatasi 16 MB dan tersedia selama dashboard berjalan. Data rekaman di `dataset_guardian.csv` tidak ditimpa oleh proses impor.
 
 ---

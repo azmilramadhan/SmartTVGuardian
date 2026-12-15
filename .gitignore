@@ -13,3 +13,7 @@ __pycache__/
 .idea/
 .DS_Store
 Thumbs.db
+
+dashboard/google_oauth_client.json
+dashboard/google_drive_token.json
+dashboard/google_drive_token.json.tmp

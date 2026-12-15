@@ -1,5 +1,6 @@
 import os
 import csv
+import io
 import math
 import time
 import pickle
@@ -15,9 +16,27 @@ from sklearn.tree import DecisionTreeClassifier
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import accuracy_score
 from werkzeug.utils import secure_filename
+from google.auth.exceptions import GoogleAuthError
+from google.auth.transport.requests import Request as GoogleAuthRequest
+from google.oauth2.credentials import Credentials
+from google_auth_oauthlib.flow import Flow
+from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
+from googleapiclient.http import MediaIoBaseUpload
+from oauthlib.oauth2.rfc6749.errors import OAuth2Error
+from requests.exceptions import RequestException
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
+
+DRIVE_FOLDER_ID = "1yWlpPZGpLPwXLRdlIq1LFNrJPodeMIB0"
+DRIVE_CLIENT_SECRETS = os.path.join(app.root_path, "google_oauth_client.json")
+DRIVE_TOKEN_FILE = os.path.join(app.root_path, "google_drive_token.json")
+DRIVE_REDIRECT_URI = "http://localhost:5000/oauth2callback"
+DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive"]
+drive_oauth_flows = {}
+drive_oauth_lock = threading.Lock()
+drive_credentials_lock = threading.Lock()
 
 CSV_FILE = "dataset_guardian.csv"
 MODEL_FILE = "model_ai.pkl"
@@ -239,9 +258,13 @@ def mjpeg_frame_generator(cam_ip):
 latest_frame = None
 frame_lock = threading.Lock()
 
+# Frame mentah tanpa kotak deteksi / status bar, khusus untuk Photobooth.
+latest_raw = None
+latest_raw_ts = 0.0
+
 
 def camera_worker():
-    global latest_frame
+    global latest_frame, latest_raw, latest_raw_ts
     last_sent_io13 = -1
     last_valid_face_ts = 0.0
     consecutive_hits = 0
@@ -259,6 +282,7 @@ def camera_worker():
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5, (56, 189, 248), 1)
             with frame_lock:
                 latest_frame = blank
+                latest_raw = None
             time.sleep(0.3)
             continue
 
@@ -267,6 +291,12 @@ def camera_worker():
                 conf_thresh = system_state["conf_threshold"]
                 b_offset = system_state["brightness_offset"]
                 do_flip = system_state["flip_camera"]
+
+            # Simpan frame bersih (resolusi asli kamera) untuk Photobooth
+            photo_src = cv2.flip(raw_frame, -1) if do_flip else raw_frame
+            with frame_lock:
+                latest_raw = photo_src
+                latest_raw_ts = time.time()
 
             frame = cv2.resize(raw_frame, (480, 360))
             if do_flip:
@@ -458,6 +488,255 @@ def index():
 @app.route("/video_feed")
 def video_feed():
     return Response(generate_mjpeg(), mimetype="multipart/x-mixed-replace; boundary=frame")
+
+
+# PHOTOBOOTH
+PHOTO_TEMPLATE_FILE = "photobooth_frame.png"   # taruh sejajar dengan app.py
+RAW_STALE_SEC = 3.0                            # frame lebih lama dari ini dianggap kamera putus
+
+
+def get_clean_frame(max_width=None):
+    """Frame kamera terbaru TANPA kotak deteksi/status bar. Return (gambar, timestamp) atau (None, 0)."""
+    with frame_lock:
+        raw = latest_raw
+        ts = latest_raw_ts
+    if raw is None or (time.time() - ts) > RAW_STALE_SEC:
+        return None, 0.0
+    with state_lock:
+        b_offset = system_state["brightness_offset"]
+    img = raw
+    if max_width and img.shape[1] > max_width:
+        scale = max_width / float(img.shape[1])
+        img = cv2.resize(img, (max_width, int(round(img.shape[0] * scale))), interpolation=cv2.INTER_AREA)
+    return enhance_frame(img, b_offset), ts
+
+
+def generate_clean_mjpeg():
+    """Pratinjau Photobooth: gambar kamera bersih ~12 FPS (placeholder jika kamera belum aktif)."""
+    last_ts = -1.0
+    last_placeholder = 0.0
+    while True:
+        img, ts = get_clean_frame(max_width=640)
+        if img is not None:
+            if ts == last_ts:
+                time.sleep(0.04)
+                continue
+            last_ts = ts
+        else:
+            if time.time() - last_placeholder < 0.5:
+                time.sleep(0.1)
+                continue
+            last_placeholder = time.time()
+            last_ts = -1.0
+            img = np.full((480, 640, 3), (42, 23, 15), dtype=np.uint8)
+            cv2.putText(img, "Menunggu kamera...", (190, 240),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (200, 200, 200), 2)
+        ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        if ok:
+            yield (b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + buf.tobytes() + b"\r\n")
+        time.sleep(0.08)
+
+
+@app.route("/clean_feed")
+def clean_feed():
+    return Response(generate_clean_mjpeg(), mimetype="multipart/x-mixed-replace; boundary=frame")
+
+
+@app.route("/api/snapshot")
+def snapshot():
+    img, _ = get_clean_frame(max_width=1280)
+    if img is None:
+        return jsonify({"ok": False, "message": "Kamera belum mengirim gambar. Hubungkan kamera dulu."}), 503
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 93])
+    if not ok:
+        return jsonify({"ok": False, "message": "Gagal mengenkode foto."}), 500
+    resp = Response(buf.tobytes(), mimetype="image/jpeg")
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.route("/photobooth_frame.png")
+def photobooth_frame():
+    path = os.path.join(app.root_path, PHOTO_TEMPLATE_FILE)
+    if not os.path.exists(path):
+        return jsonify({"ok": False, "message": f"{PHOTO_TEMPLATE_FILE} tidak ditemukan di folder app.py."}), 404
+    return send_file(path, mimetype="image/png", max_age=3600)
+
+
+def load_drive_credentials():
+    if not os.path.exists(DRIVE_TOKEN_FILE):
+        return None
+
+    with drive_credentials_lock:
+        credentials = Credentials.from_authorized_user_file(DRIVE_TOKEN_FILE, DRIVE_SCOPES)
+        if credentials.expired and credentials.refresh_token:
+            credentials.refresh(GoogleAuthRequest())
+            temporary_path = DRIVE_TOKEN_FILE + ".tmp"
+            with open(temporary_path, "w", encoding="utf-8") as token_file:
+                token_file.write(credentials.to_json())
+            os.replace(temporary_path, DRIVE_TOKEN_FILE)
+        return credentials if credentials.valid else None
+
+
+def is_local_drive_request():
+    return request.remote_addr in ("127.0.0.1", "::1")
+
+
+@app.route("/api/drive/status")
+def drive_status():
+    if not os.path.isfile(DRIVE_CLIENT_SECRETS):
+        return jsonify({
+            "configured": False,
+            "connected": False,
+            "message": "File google_oauth_client.json belum dipasang di folder dashboard."
+        })
+
+    try:
+        credentials = load_drive_credentials()
+    except (GoogleAuthError, OSError, ValueError, RequestException) as error:
+        return jsonify({
+            "configured": True,
+            "connected": False,
+            "message": f"Sesi Google Drive perlu disambungkan ulang: {error}"
+        })
+
+    return jsonify({
+        "configured": True,
+        "connected": credentials is not None,
+        "message": "Google Drive tersambung." if credentials else "Google Drive belum tersambung."
+    })
+
+
+@app.route("/api/drive/auth", methods=["POST"])
+def drive_auth():
+    if not is_local_drive_request():
+        return jsonify({"ok": False, "message": "Akses Google Drive hanya tersedia dari komputer dashboard."}), 403
+    if not os.path.isfile(DRIVE_CLIENT_SECRETS):
+        return jsonify({
+            "ok": False,
+            "message": "File OAuth belum tersedia. Ikuti petunjuk konfigurasi Google Drive pada README."
+        }), 400
+
+    try:
+        flow = Flow.from_client_secrets_file(
+            DRIVE_CLIENT_SECRETS,
+            scopes=DRIVE_SCOPES,
+            redirect_uri=DRIVE_REDIRECT_URI
+        )
+        authorization_url, state = flow.authorization_url(
+            access_type="offline",
+            include_granted_scopes="true",
+            prompt="consent"
+        )
+    except (GoogleAuthError, OSError, ValueError) as error:
+        return jsonify({"ok": False, "message": f"Gagal menyiapkan OAuth Google: {error}"}), 500
+
+    now = time.time()
+    with drive_oauth_lock:
+        expired_states = [
+            flow_state for flow_state, (_, created_at) in drive_oauth_flows.items()
+            if now - created_at > 600
+        ]
+        for flow_state in expired_states:
+            del drive_oauth_flows[flow_state]
+        drive_oauth_flows[state] = (flow, now)
+
+    return jsonify({"ok": True, "authorization_url": authorization_url})
+
+
+@app.route("/oauth2callback")
+def drive_oauth_callback():
+    if not is_local_drive_request():
+        return jsonify({"ok": False, "message": "Callback OAuth hanya tersedia dari komputer dashboard."}), 403
+    state = request.args.get("state", "")
+    with drive_oauth_lock:
+        stored_flow = drive_oauth_flows.pop(state, None)
+
+    if not stored_flow:
+        return jsonify({
+            "ok": False,
+            "message": "Sesi OAuth tidak ditemukan atau sudah kedaluwarsa. Mulai sambungkan Google Drive lagi."
+        }), 400
+
+    flow, _ = stored_flow
+    if request.args.get("error"):
+        return jsonify({
+            "ok": False,
+            "message": "Izin Google Drive tidak diberikan. Tutup jendela ini dan coba sambungkan lagi jika perlu."
+        }), 400
+
+    try:
+        flow.fetch_token(authorization_response=request.url)
+        credentials = flow.credentials
+        temporary_path = DRIVE_TOKEN_FILE + ".tmp"
+        with open(temporary_path, "w", encoding="utf-8") as token_file:
+            token_file.write(credentials.to_json())
+        os.replace(temporary_path, DRIVE_TOKEN_FILE)
+    except (GoogleAuthError, OAuth2Error, OSError, RequestException, ValueError) as error:
+        return jsonify({"ok": False, "message": f"Google OAuth gagal: {error}"}), 400
+
+    return Response(
+        "<!doctype html><html lang='id'><meta charset='utf-8'>"
+        "<title>Google Drive tersambung</title>"
+        "<p>Google Drive berhasil disambungkan. Tab ini boleh ditutup.</p>"
+        "<script>window.close();</script></html>",
+        mimetype="text/html"
+    )
+
+
+@app.route("/api/drive/upload", methods=["POST"])
+def drive_upload():
+    if not is_local_drive_request():
+        return jsonify({"ok": False, "message": "Upload Google Drive hanya tersedia dari komputer dashboard."}), 403
+    photo = request.files.get("file")
+    if photo is None or not photo.filename:
+        return jsonify({"ok": False, "message": "File PNG photobooth tidak ditemukan."}), 400
+
+    filename = secure_filename(photo.filename)
+    if not filename.lower().endswith(".png") or photo.mimetype != "image/png":
+        return jsonify({"ok": False, "message": "File yang diunggah harus berupa PNG."}), 400
+
+    photo_bytes = photo.read()
+    if not photo_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return jsonify({"ok": False, "message": "Isi file bukan gambar PNG yang valid."}), 400
+
+    try:
+        credentials = load_drive_credentials()
+    except (GoogleAuthError, OSError, ValueError, RequestException) as error:
+        return jsonify({
+            "ok": False,
+            "message": f"Sesi Google Drive perlu disambungkan ulang: {error}"
+        }), 401
+    if credentials is None:
+        return jsonify({
+            "ok": False,
+            "message": "Google Drive belum tersambung. Hubungkan akun Google terlebih dahulu."
+        }), 401
+
+    media = MediaIoBaseUpload(io.BytesIO(photo_bytes), mimetype="image/png", resumable=False)
+    try:
+        result = build("drive", "v3", credentials=credentials, cache_discovery=False).files().create(
+            body={
+                "name": filename,
+                "mimeType": "image/png",
+                "parents": [DRIVE_FOLDER_ID]
+            },
+            media_body=media,
+            fields="id,name,webViewLink"
+        ).execute()
+    except HttpError as error:
+        return jsonify({
+            "ok": False,
+            "message": f"Google Drive menolak upload (HTTP {error.resp.status}). Pastikan akun memiliki akses Editor ke folder."
+        }), 502
+    except (GoogleAuthError, RequestException) as error:
+        return jsonify({"ok": False, "message": f"Upload ke Google Drive gagal: {error}"}), 502
+
+    return jsonify({
+        "ok": True,
+        "name": result["name"],
+        "url": result.get("webViewLink")
+    })
 
 
 @app.route("/api/telemetry", methods=["POST"])
