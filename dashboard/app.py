@@ -37,6 +37,7 @@ DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive"]
 drive_oauth_flows = {}
 drive_oauth_lock = threading.Lock()
 drive_credentials_lock = threading.Lock()
+oauth_transport_lock = threading.Lock()
 
 CSV_FILE = "dataset_guardian.csv"
 MODEL_FILE = "model_ai.pkl"
@@ -582,6 +583,20 @@ def is_local_drive_request():
     return request.remote_addr in ("127.0.0.1", "::1")
 
 
+def fetch_local_oauth_token(flow, authorization_response):
+    env_key = "OAUTHLIB_INSECURE_TRANSPORT"
+    with oauth_transport_lock:
+        previous_value = os.environ.get(env_key)
+        os.environ[env_key] = "1"
+        try:
+            flow.fetch_token(authorization_response=authorization_response)
+        finally:
+            if previous_value is None:
+                os.environ.pop(env_key, None)
+            else:
+                os.environ[env_key] = previous_value
+
+
 @app.route("/api/drive/status")
 def drive_status():
     if not os.path.isfile(DRIVE_CLIENT_SECRETS):
@@ -648,6 +663,8 @@ def drive_auth():
 def drive_oauth_callback():
     if not is_local_drive_request():
         return jsonify({"ok": False, "message": "Callback OAuth hanya tersedia dari komputer dashboard."}), 403
+    if request.base_url != DRIVE_REDIRECT_URI:
+        return jsonify({"ok": False, "message": "Redirect OAuth harus menggunakan localhost:5000."}), 400
     state = request.args.get("state", "")
     with drive_oauth_lock:
         stored_flow = drive_oauth_flows.pop(state, None)
@@ -666,7 +683,7 @@ def drive_oauth_callback():
         }), 400
 
     try:
-        flow.fetch_token(authorization_response=request.url)
+        fetch_local_oauth_token(flow, request.url)
         credentials = flow.credentials
         temporary_path = DRIVE_TOKEN_FILE + ".tmp"
         with open(temporary_path, "w", encoding="utf-8") as token_file:
